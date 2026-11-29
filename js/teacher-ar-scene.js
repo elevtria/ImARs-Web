@@ -374,6 +374,36 @@ export class TeacherARScene {
     this.quality = value;
     this.resize();
   }
+  followMarker() {
+    const anchor = this.activeAnchor;
+    const loaded = Boolean(anchor && this.model && this.item?.id === anchor.modelId);
+    this.tracked = loaded;
+    if (loaded) anchor.group.add(this.model);
+    if (this.model) this.model.visible = loaded;
+    this.onTracking(loaded);
+    if (anchor) this.onModelDetected?.(anchor.modelId);
+  }
+  toggleRetainedModel() {
+    if (!this.tracker || !this.model || !this.tracked) return;
+    if (this.retainedPose) {
+      this.scene.add(this.model);
+      this.retainedPose.removeFromParent();
+      this.retainedPose = null;
+      this.markerPose?.reset();
+      this.followMarker();
+      this.draw();
+      return;
+    }
+    if (!this.activeAnchor?.group.visible) return;
+    const pose = new THREE.Group();
+    pose.matrixAutoUpdate = false;
+    pose.matrix.copy(this.activeAnchor.group.matrix);
+    pose.matrixWorldNeedsUpdate = true;
+    this.tracker.scene.add(pose);
+    pose.add(this.model);
+    this.retainedPose = pose;
+    this.onTracking(true);
+  }
   async startScanning(deviceId, scanner) {
     if (this.closed || !scanner?.targetModels?.length) return false;
     this.stopScanning();
@@ -393,16 +423,13 @@ export class TeacherARScene {
       anchor.onTargetFound = () => {
         if (this.tracker !== tracker) return;
         this.activeAnchor = anchor;
-        const loaded = Boolean(this.model && this.item?.id === modelId);
-        this.tracked = loaded;
-        if (loaded) anchor.group.add(this.model);
-        if (this.model) this.model.visible = loaded;
-        this.onTracking(loaded);
-        this.onModelDetected?.(modelId);
+        if (!this.retainedPose) this.followMarker();
       };
       anchor.onTargetLost = () => {
         if (this.tracker !== tracker || this.activeAnchor !== anchor) return;
-        this.activeAnchor = null; this.tracked = false;
+        this.activeAnchor = null;
+        if (this.retainedPose) return;
+        this.tracked = false;
         this.markerPose?.reset();
         if (this.model) this.model.visible = false;
         tracker.renderer.clear(); this.onTracking(false); this.positionHotspots();
@@ -429,6 +456,8 @@ export class TeacherARScene {
     this.emptyFrameRendered = false;
     this.markerPose?.reset();
     if (this.model) { this.scene.add(this.model); this.model.visible = false; }
+    this.retainedPose?.removeFromParent();
+    this.retainedPose = null;
     tracker?.close();
     this.onTracking(false);
     this.positionHotspots();
@@ -474,7 +503,7 @@ export class TeacherARScene {
     if (this.model) this.model.visible = Boolean(this.tracker && this.tracked);
     const delta = Math.min(this.clock.getDelta(), .1);
     const marker = this.activeAnchor?.group;
-    if (this.tracked && marker?.matrix) {
+    if (this.tracked && !this.retainedPose && marker?.matrix) {
       this.markerPose ||= new MarkerPose();
       this.markerPose.update(marker, delta);
     }

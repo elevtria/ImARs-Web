@@ -26,6 +26,8 @@ function buttons() {
   element("arPause").disabled = !modelReady || !scene?.animated;
   element("arPause").textContent = selected && !scene?.animated ? "Static model" : scene?.paused ? "Resume animation" : "Pause animation";
   element("arPause").setAttribute("aria-pressed", String(Boolean(scene?.paused)));
+  element("arKeepModel").disabled = !modelReady;
+  element("arKeepModel").textContent = scene?.retainedPose ? "Resume scanning" : "Keep model";
   element("arPresentation").disabled = !scanning || startingCamera;
   element("arRefresh").disabled = !scanning || startingCamera;
   element("arNarration").disabled = !modelReady || muted || !(selectedLabel?.audio || selectedLabel?.interactiveAudio);
@@ -57,9 +59,10 @@ function selectLabel(id) {
 }
 function tracking(found) {
   const label = element("arTracking"); label.hidden = !scene?.tracker;
-  label.textContent = found ? "Marker found" : "Looking for a lesson marker"; label.dataset.found = String(found);
+  const retained = Boolean(scene?.retainedPose);
+  label.textContent = retained ? "Model kept on screen" : found ? "Marker found" : "Looking for a lesson marker"; label.dataset.found = String(found);
   ready = Boolean(found && scene?.model); if (!found) narration.stop(); buttons();
-  if (scene?.tracker && !startingCamera && !loadingModel) say(found ? `${selected?.title || "Model"} marker recognized. Select a label to hear its narration.` : "Show any lesson marker to the camera. The matching model will appear automatically.");
+  if (scene?.tracker && !startingCamera && !loadingModel) say(retained ? "You can move the marker away. Choose Resume scanning to follow a marker again." : found ? `${selected?.title || "Model"} marker recognized. Select a label to hear its narration.` : "Show any lesson marker to the camera. The matching model will appear automatically.");
 }
 function setPresentation(value) {
   if (!scene && value) return;
@@ -149,6 +152,7 @@ element("arDissect").addEventListener("click", () => { if (ready && scene) scene
 element("arLabels").addEventListener("click", () => { labelsVisible = !labelsVisible; scene?.setLabels(labelsVisible); element("arLabels").textContent = labelsVisible ? "Hide labels" : "Show labels"; element("arLabels").setAttribute("aria-pressed", String(labelsVisible)); buttons(); callout.refresh(); });
 element("arIndicators").addEventListener("click", () => { indicatorsVisible = !indicatorsVisible; scene?.setIndicators(indicatorsVisible); element("arIndicators").textContent = indicatorsVisible ? "Hide indicators" : "Show indicators"; element("arIndicators").setAttribute("aria-pressed", String(indicatorsVisible)); });
 element("arPause").addEventListener("click", () => { scene?.setPaused(!scene.paused); buttons(); });
+element("arKeepModel").addEventListener("click", () => scene?.toggleRetainedModel());
 element("arPresentation").addEventListener("click", () => setPresentation(!scene?.presenting));
 element("arQuality").addEventListener("change", event => scene?.setQuality(event.target.value));
 element("arNarration").addEventListener("click", () => void narration.toggle(selectedLabel));

@@ -128,18 +128,20 @@ test("camera permission errors remain actionable", async () => {
   await assert.rejects(tracker._startVideo(), { name: "NotAllowedError" });
 });
 
-function markerScene() {
+function markerScene(THREE = {}) {
   let scene;
   const renderer = () => ({ domElement: { style: {}, hidden: false, remove() {} }, clears: 0,
     clear() { this.clears++; }, setAnimationLoop(callback) { this.loop = callback; },
     setPixelRatio() {}, dispose() {}, render() { this.lastModelVisible = scene.model.visible; } });
-  const context = vm.createContext({ THREE: {}, devicePixelRatio: 1, setTimeout: () => 1,
+  const context = vm.createContext({ THREE, devicePixelRatio: 1, setTimeout: () => 1,
     document: { visibilityState: "visible" }, window: { removeEventListener() {} },
     MindARThree: class {
-      constructor(options) { this.options = options; this.anchors = []; this.renderer = renderer(); this.cssRenderer = { domElement: { remove() {} } }; this.scene = {}; this.camera = {}; }
+      constructor(options) { this.options = options; this.anchors = []; this.renderer = renderer(); this.cssRenderer = { domElement: { remove() {} } }; this.scene = THREE.Scene ? new THREE.Scene() : {}; this.camera = {}; }
       async start() {}
       addAnchor(index) {
-        this.anchor = { targetIndex: index, group: { visible: false, add(model) { model.parent = this; } } };
+        const group = THREE.Group ? new THREE.Group() : { add(model) { model.parent = this; } };
+        group.visible = false;
+        this.anchor = { targetIndex: index, group };
         this.anchors.push(this.anchor);
         return this.anchor;
       }
@@ -216,6 +218,40 @@ async function engineMath() {
   }
   return THREE;
 }
+
+test("keeping a model freezes its pose across marker loss and another detection until scanning resumes", async () => {
+  const THREE = await engineMath();
+  const { scene, scanner } = markerScene(THREE);
+  scene.scene = new THREE.Scene();
+  scene.model = new THREE.Group();
+  scanner.targetModels.push("model-2");
+  const detected = [];
+  scene.onModelDetected = id => detected.push(id);
+  await scene.startScanning(undefined, scanner);
+  const [first, second] = scene.tracker.anchors;
+  first.group.matrix.makeTranslation(1, 2, 3);
+  first.group.visible = true;
+  first.onTargetFound();
+  scene.toggleRetainedModel();
+  const pose = scene.retainedPose;
+  first.group.visible = false;
+  first.group.matrix.identity();
+  first.onTargetLost();
+  second.group.visible = true;
+  second.onTargetFound();
+  scene.draw();
+  assert.equal(scene.model.parent, pose);
+  assert.equal(scene.model.visible, true);
+  assert.deepEqual(pose.matrix.elements.slice(12, 15), [1, 2, 3]);
+  assert.deepEqual(detected, ["model-1"]);
+  scene.toggleRetainedModel();
+  assert.equal(pose.parent, null);
+  assert.equal(scene.model.visible, false);
+  assert.deepEqual(detected, ["model-1", "model-2"]);
+  first.onTargetFound();
+  scene.stopScanning();
+  assert.equal(scene.model.visible, false);
+});
 
 test("indicators follow actual mesh vertices through part animation, model rotation and zoom", async () => {
   const THREE = await engineMath();

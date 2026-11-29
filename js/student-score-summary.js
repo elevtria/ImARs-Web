@@ -9,8 +9,7 @@ import { closeQuizReview, openQuizReview, requestQuizReview } from "./quiz-revie
 import { scoreOverride } from "./lesson-score.js";
 import { openLessonScoreEditor, closeLessonScoreEditor } from "./lesson-score-editor.js";
 import { doc, getDoc, setDoc, serverTimestamp } from "./firebase-data.js";
-import { createScoreReportOutput, showScoreReport, warmScoreReportResources } from "./score-report-actions.js";
-import { installAnalyticsPrint } from "./analytics-print.js";
+import { createScoreReportOutput, warmScoreReportResources } from "./score-report-actions.js";
 import { getDocs as getHeatmapQuestions, collection as heatmapCollection, getFirestore as heatmapDatabase, getTeacherReportPage } from "./firebase-data.js";
 
 const scoreElement = id => document.getElementById("score-" + id);
@@ -25,7 +24,6 @@ const studentGrid = document.querySelector("#score-studentGrid tbody");
 const editScores = scoreElement("editScores");
 const scoreEditStatus = scoreElement("scoreEditStatus");
 let editingScores = false;
-const printScoreReport = scoreElement("printScoreReport");
 const downloadScoreReport = scoreElement("downloadScoreReport");
 const scoreReportStatus = scoreElement("scoreReportStatus");
 let scoreReportExport;
@@ -91,7 +89,7 @@ function renderScores(refresh = true) {
   tablePage = Math.min(tablePage, Math.max(0, Math.ceil(students.length / studentsPerPage) - 1));
   const start = tablePage * studentsPerPage, visible = students.slice(start, start + studentsPerPage);
   editScores.disabled = !lessons.length || !visible.length;
-  printScoreReport.disabled = downloadScoreReport.disabled = editScores.disabled || Boolean(scoreReportExport);
+  downloadScoreReport.disabled = editScores.disabled || Boolean(scoreReportExport);
   if (refresh) void loadQuizScores(visible.map(row => row.studentDoc.id));
   const quizzes = quizPage?.quizzes || [];
   const quizColumnCount = Math.max(1, quizzes.length);
@@ -124,9 +122,16 @@ function renderScores(refresh = true) {
 async function exportScoreReport() {
   const user = auth.currentUser;
   if (!user || !activitySection || !lastReport || scoreReportExport) return;
+  const preview = window.open("about:blank", "_blank");
+  if (!preview) {
+    scoreReportStatus.textContent = "Allow pop-ups to open the report, then try again.";
+    return;
+  }
+  preview.opener = null;
   const controller = new AbortController(), task = { controller };
+  let published = false;
   scoreReportExport = task;
-  printScoreReport.disabled = downloadScoreReport.disabled = true;
+  downloadScoreReport.disabled = true;
   scoreReportStatus.textContent = "Preparing the complete section report…";
   const termId = currentTermFilter, sectionId = activitySection;
   try {
@@ -141,27 +146,22 @@ async function exportScoreReport() {
     });
     controller.signal.throwIfAborted();
     if (auth.currentUser?.uid !== user.uid || currentTermFilter !== termId || activitySection !== sectionId) return;
-    await showScoreReport(output, { mode: "download", signal: controller.signal });
-    scoreReportStatus.textContent = `${output.students} students · ${output.pageCount} pages. PDF downloaded.`;
+    if (preview.closed) return;
+    const url = URL.createObjectURL(new Blob([output.pdfBytes], { type: "application/pdf" }));
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    preview.location.replace(url);
+    published = true;
+    scoreReportStatus.textContent = `${output.students} students, ${output.pageCount} pages. Use the PDF viewer to print or save the report.`;
   } catch (error) {
     if (scoreReportExport === task && !controller.signal.aborted) scoreReportStatus.textContent = error.message || "Could not prepare the report. Please try again.";
   } finally {
+    if (!published) preview.close();
     if (scoreReportExport === task) {
       scoreReportExport = null;
-      printScoreReport.disabled = downloadScoreReport.disabled = editScores.disabled;
+      downloadScoreReport.disabled = editScores.disabled;
     }
   }
 }
-const printAnalytics = installAnalyticsPrint({
-  available: () => Boolean(auth.currentUser && lastReport && !printScoreReport.disabled),
-  notify: message => { scoreReportStatus.textContent = message; },
-  readView: () => ({ table: scoreElement("studentGrid"), section: sectionSummary.textContent,
-    term: termLabels[currentTermFilter], schoolYear: document.querySelector("[data-school-year]")?.textContent || "",
-    teacher: auth.currentUser.displayName || lastReport.teacherName || "Signed-in teacher",
-    scope: scoreElement("analyticsPageStatus").textContent,
-    generatedLabel: new Intl.DateTimeFormat("en-PH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Taipei" }).format(new Date()) })
-});
-printScoreReport.addEventListener("click", printAnalytics);
 downloadScoreReport.addEventListener("click", () => { void exportScoreReport(); });
 downloadScoreReport.addEventListener("mouseenter", warmScoreReportResources);
 downloadScoreReport.addEventListener("focus", warmScoreReportResources);
@@ -348,7 +348,7 @@ function openReport({ restoredPage = false, refresh = false } = {}) {
   }
   if (!lastReport) {
     editScores.disabled = true;
-    printScoreReport.disabled = downloadScoreReport.disabled = true;
+    downloadScoreReport.disabled = true;
     sectionFilter.disabled = true;
     if (termChanged) {
       scoreHead.innerHTML = emptyScoreHeader;

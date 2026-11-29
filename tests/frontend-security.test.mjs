@@ -94,9 +94,15 @@ function assertTextOnly(html) {
 
 test("report actions capture the selected scope and cancel before delivering a report after a term change", async () => {
   const app = page("student-score-summary.js", null, input => activityReportData(["A"], { termId: input.termId, count: 2 }));
-  const prepared = [], delivered = [];
+  const prepared = [], delivered = [], previews = [];
   app.context.createScoreReportOutput = async options => { prepared.push(options); return { students: 2, pageCount: 3 }; };
-  app.context.showScoreReport = async (output, options) => delivered.push({ output, options });
+  app.context.Blob = Blob;
+  app.context.URL = { createObjectURL: () => "blob:report" };
+  app.context.window.open = () => {
+    const preview = { location: { replace: url => delivered.push(url) }, close() { this.closed = true; } };
+    previews.push(preview);
+    return preview;
+  };
   await app.render();
   app.element("studentSearch").value = "Learner";
   await vm.runInContext('exportScoreReport("download")', app.context);
@@ -104,8 +110,8 @@ test("report actions capture the selected scope and cancel before delivering a r
   assert.equal(prepared[0].termId, "term_01");
   assert.equal(prepared[0].search, "Learner");
   assert.equal(delivered.length, 1);
-  assert.equal(delivered[0].options.mode, "download");
-  assert.match(app.element("scoreReportStatus").textContent, /PDF downloaded/);
+  assert.equal(delivered[0], "blob:report");
+  assert.match(app.element("scoreReportStatus").textContent, /print or save the report/);
   let finish;
   app.context.createScoreReportOutput = options => { prepared.push(options); return new Promise(resolve => { finish = resolve; }); };
   const pending = vm.runInContext('exportScoreReport("download")', app.context);
@@ -115,6 +121,7 @@ test("report actions capture the selected scope and cancel before delivering a r
   finish({ students: 2, pageCount: 3 });
   await pending;
   assert.equal(delivered.length, 1, "a report from the previous term cannot be delivered");
+  assert.equal(previews[1].closed, true);
 });
 
 test("score editing requires the Edit scores button and saves the selected student, term, and topic", async () => {
