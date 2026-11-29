@@ -1,7 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
-import { showScoreReport, createScoreReportOutput } from "../js/score-report-actions.js";
+import { showScoreReport, createScoreReportOutput, printScoreReport } from "../js/score-report-actions.js";
+
+test("printing uses the report frame and removes it after the native dialog closes", async () => {
+  const original = globalThis.document;
+  const report = new EventTarget();
+  report.document = { fonts: { ready: Promise.resolve() } };
+  let printed = 0, removed = 0;
+  report.print = () => { printed++; };
+  const frame = Object.assign(new EventTarget(), {
+    contentWindow: report, style: {}, setAttribute() {}, remove() { removed++; }
+  });
+  globalThis.document = {
+    createElement: () => frame,
+    body: { append: () => frame.dispatchEvent(new Event("load")) }
+  };
+  try {
+    const html = "<html><body>Full score report</body></html>";
+    await printScoreReport({ html }, { signal: new AbortController().signal });
+    assert.equal(frame.srcdoc, html);
+    assert.equal(printed, 1);
+    assert.equal(removed, 0);
+    report.dispatchEvent(new Event("afterprint"));
+    assert.equal(removed, 1);
+  } finally {
+    globalThis.document = original;
+  }
+});
 
 test("repeated exports reuse only public fonts and logo while fetching fresh scores each time", async () => {
   const original = globalThis.fetch;

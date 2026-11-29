@@ -9,7 +9,7 @@ import { closeQuizReview, openQuizReview, requestQuizReview } from "./quiz-revie
 import { scoreOverride } from "./lesson-score.js";
 import { openLessonScoreEditor, closeLessonScoreEditor } from "./lesson-score-editor.js";
 import { doc, getDoc, setDoc, serverTimestamp } from "./firebase-data.js";
-import { createScoreReportOutput, warmScoreReportResources } from "./score-report-actions.js";
+import { createScoreReportOutput, printScoreReport, warmScoreReportResources } from "./score-report-actions.js";
 import { getDocs as getHeatmapQuestions, collection as heatmapCollection, getFirestore as heatmapDatabase, getTeacherReportPage } from "./firebase-data.js";
 
 const scoreElement = id => document.getElementById("score-" + id);
@@ -122,20 +122,13 @@ function renderScores(refresh = true) {
 async function exportScoreReport() {
   const user = auth.currentUser;
   if (!user || !activitySection || !lastReport || scoreReportExport) return;
-  const preview = window.open("about:blank", "_blank");
-  if (!preview) {
-    scoreReportStatus.textContent = "Allow pop-ups to open the report, then try again.";
-    return;
-  }
-  preview.opener = null;
   const controller = new AbortController(), task = { controller };
-  let published = false;
   scoreReportExport = task;
   downloadScoreReport.disabled = true;
   scoreReportStatus.textContent = "Preparing the complete section report…";
   const termId = currentTermFilter, sectionId = activitySection;
   try {
-    const output = await createScoreReportOutput({ mode: "download", termId, sectionId, search: search.value,
+    const output = await createScoreReportOutput({ mode: "print", termId, sectionId, search: search.value,
       teacherName: user.displayName || lastReport.teacherName || "Signed-in teacher", signal: controller.signal,
       onStage: message => { if (scoreReportExport === task) scoreReportStatus.textContent = message; },
       onProgress: count => { if (scoreReportExport === task) scoreReportStatus.textContent = `Preparing report: ${count} students loaded…`; }
@@ -146,16 +139,11 @@ async function exportScoreReport() {
     });
     controller.signal.throwIfAborted();
     if (auth.currentUser?.uid !== user.uid || currentTermFilter !== termId || activitySection !== sectionId) return;
-    if (preview.closed) return;
-    const url = URL.createObjectURL(new Blob([output.pdfBytes], { type: "application/pdf" }));
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    preview.location.replace(url);
-    published = true;
-    scoreReportStatus.textContent = `${output.students} students, ${output.pageCount} pages. Use the PDF viewer to print or save the report.`;
+    scoreReportStatus.textContent = `${output.students} students, ${output.pageCount} pages. Choose a printer or Save as PDF.`;
+    await printScoreReport(output, { signal: controller.signal });
   } catch (error) {
     if (scoreReportExport === task && !controller.signal.aborted) scoreReportStatus.textContent = error.message || "Could not prepare the report. Please try again.";
   } finally {
-    if (!published) preview.close();
     if (scoreReportExport === task) {
       scoreReportExport = null;
       downloadScoreReport.disabled = editScores.disabled;

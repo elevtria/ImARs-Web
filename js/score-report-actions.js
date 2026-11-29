@@ -32,6 +32,36 @@ export async function showScoreReport(output, { signal }) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+export async function printScoreReport(output, { signal }) {
+  signal.throwIfAborted();
+  const frame = document.createElement("iframe");
+  frame.title = "Printable student score report";
+  frame.setAttribute("aria-hidden", "true");
+  frame.tabIndex = -1;
+  frame.style.cssText = "position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0";
+  const remove = () => frame.remove();
+  const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+  let abort;
+  const aborted = new Promise(resolve => { abort = resolve; });
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    frame.srcdoc = output.html;
+    document.body.append(frame);
+    await Promise.race([loaded, aborted]);
+    signal.throwIfAborted();
+    const report = frame.contentWindow;
+    await Promise.race([report.document.fonts.ready, aborted]);
+    signal.throwIfAborted();
+    report.addEventListener("afterprint", remove, { once: true });
+    report.print();
+  } catch (error) {
+    remove();
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
 export async function createSchoolYearHistoryOutput(archive, { signal, preparedBy, now = new Date() }) {
   signal.throwIfAborted();
   if (!Number.isInteger(archive.startYear) || !Array.isArray(archive.rows) ||
